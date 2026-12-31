@@ -48,7 +48,7 @@ ERA5 Studio is an independent, open-source QGIS plugin (compatible with **QGIS 3
 ## Installation
 
 1. In QGIS, open **Plugins → Manage and Install Plugins… → Install from ZIP**.
-2. Select `ERA5_Studio_v1.2.0.zip` and click **Install Plugin**.
+2. Select `ERA5_Studio.zip` and click **Install Plugin**.
 3. Enable **ERA5 Studio** and click its toolbar icon (or **Raster → ERA5 Studio**).
 
 ## Security & Hygiene Notes
