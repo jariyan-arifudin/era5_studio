@@ -123,7 +123,7 @@ def _extract_error_detail(body: bytes) -> str:
 class CdsRestClient:
     """Stdlib urllib client for the Copernicus CDS API v1 (OGC API Processes)."""
 
-    USER_AGENT = "ERA5Studio-QGIS/1.2.0"
+    USER_AGENT = "ERA5Studio-QGIS/1"
 
     def __init__(
         self,

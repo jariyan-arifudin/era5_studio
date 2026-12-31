@@ -36,7 +36,7 @@ def build_citations_text(
         "",
         "Plugin:",
         (
-            f"- ERA5 Studio v1.2.0 (Unofficial QGIS Plugin). Jariyan Arifudin (2027). "
+            f"- ERA5 Studio v1 (Unofficial QGIS Plugin). Jariyan Arifudin (2027). "
             f"https://github.com/jariyan-arifudin (Accessed {accessed})."
         ),
         (

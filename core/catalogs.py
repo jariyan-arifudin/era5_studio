@@ -8,7 +8,7 @@ from dataclasses import dataclass
 from typing import Dict, List, Set, Tuple
 
 
-PLUGIN_VERSION = "1.2.0"
+PLUGIN_VERSION = "1"
 GITHUB_HOME = "https://github.com/jariyan-arifudin"
 GITHUB_REPO = "https://github.com/jariyan-arifudin/era5_studio"
 CDS_PORTAL_URL = "https://cds.climate.copernicus.eu/"
