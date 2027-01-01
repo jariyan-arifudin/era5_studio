@@ -11,7 +11,7 @@ from pathlib import Path
 from typing import Dict, List, Optional, Set, Tuple
 
 from qgis.PyQt.QtCore import QDate, Qt, QUrl
-from qgis.PyQt.QtGui import QDesktopServices, QFont, QIcon
+from qgis.PyQt.QtGui import QDesktopServices, QFont, QGuiApplication, QIcon
 from qgis.PyQt.QtWidgets import (
     QApplication,
     QButtonGroup,
@@ -111,6 +111,9 @@ class Era5StudioDialog(QDialog):
             self.lang = "en"
 
         self._updating_ui = False
+        self._syncing_extent = False
+        self._base_width = 760
+        self._preview_width = 420
         self._active_task: Optional[Era5BatchTask] = None
         self._conn_task: Optional[TestConnectionTask] = None
         self._last_validation: Optional[ValidationResult] = None
@@ -121,8 +124,8 @@ class Era5StudioDialog(QDialog):
         defaults = default_state_dict()
         self._selected_vars: Set[str] = set(defaults["variables"])
 
-        self.resize(900, 740)
-        self.setMinimumSize(780, 620)
+        self.resize(self._base_width, 740)
+        self.setMinimumSize(700, 620)
         plugin_root = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
         icon_path = os.path.join(plugin_root, "icon.png")
         if os.path.exists(icon_path):
@@ -199,17 +202,20 @@ class Era5StudioDialog(QDialog):
 
         # Main Splitter: Left = 3-Tab Linear Workflow | Right = Optional Grid Preview
         self.splitter = QSplitter(qenum(Qt, "Orientation", "Horizontal"), self)
+        self.splitter.setChildrenCollapsible(False)
         self.tabs = QTabWidget(self.splitter)
+        self.tabs.setMinimumWidth(640)
         self.tabs.addTab(self._build_tab_data(), "")
         self.tabs.addTab(self._build_tab_spatial(), "")
         self.tabs.addTab(self._build_tab_settings(), "")
+        self.tabs.currentChanged.connect(lambda _idx: self._revalidate())
         self.splitter.addWidget(self.tabs)
 
-        self.preview_panel = GridPreviewPanel(self.splitter)
+        self.preview_panel = GridPreviewPanel(iface=self.iface, parent=self.splitter)
         self.preview_panel.setVisible(False)
         self.splitter.addWidget(self.preview_panel)
-        self.splitter.setStretchFactor(0, 3)
-        self.splitter.setStretchFactor(1, 1)
+        self.splitter.setStretchFactor(0, 1)
+        self.splitter.setStretchFactor(1, 0)
         outer.addWidget(self.splitter, 1)
 
         # Real-time Pre-flight Validator above Execution Log
@@ -276,6 +282,7 @@ class Era5StudioDialog(QDialog):
     def _wrap_scroll(self, widget: QWidget) -> QScrollArea:
         sc = QScrollArea()
         sc.setWidgetResizable(True)
+        sc.setHorizontalScrollBarPolicy(qenum(Qt, "ScrollBarPolicy", "ScrollBarAlwaysOff"))
         sc.setFrameShape(qenum(sc, "Shape", "NoFrame"))
         sc.setWidget(widget)
         return sc
@@ -528,7 +535,6 @@ class Era5StudioDialog(QDialog):
         self.cmb_aoi_source.addItem("", "layer")
         self.cmb_aoi_source.addItem("", "canvas")
         self.cmb_aoi_source.addItem("", "manual")
-        self.cmb_aoi_source.setCurrentIndex(2)  # manual/bbox safe default even with blank project
         self.cmb_aoi_source.currentIndexChanged.connect(self._on_aoi_source_changed)
         src_row.addWidget(self.lbl_aoi_source)
         src_row.addWidget(self.cmb_aoi_source, 1)
@@ -562,15 +568,30 @@ class Era5StudioDialog(QDialog):
         except Exception:
             pass
         if hasattr(self.extent_box, "extentChanged"):
-            self.extent_box.extentChanged.connect(self._revalidate)
+            self.extent_box.extentChanged.connect(self._on_extent_changed)
         ra_lay.addWidget(self.extent_box)
+
+        # Smart initial AOI source: layer if a polygon layer is loaded, else manual bbox
+        self.cmb_aoi_source.blockSignals(True)
+        self.cmb_aoi_source.setCurrentIndex(0 if self.cmb_layer.currentLayer() else 2)
+        self.cmb_aoi_source.blockSignals(False)
+        if self.cmb_aoi_source.currentIndex() == 0 and self.cmb_layer.currentLayer() is not None:
+            lyr0 = self.cmb_layer.currentLayer()
+            self._syncing_extent = True
+            try:
+                self.extent_box.setOriginalExtent(lyr0.extent(), lyr0.crs())
+                self.extent_box.setOutputExtentFromOriginal()
+            except Exception:
+                pass
+            finally:
+                self._syncing_extent = False
 
         # Clipping options
         self.lbl_clip_mode = QLabel()
         ra_lay.addWidget(self.lbl_clip_mode)
         self.rad_clip_exact = QRadioButton()
         self.rad_clip_collar = QRadioButton()
-        self.rad_clip_collar.setChecked(True)
+        self.rad_clip_exact.setChecked(True)
         clip_bg = QButtonGroup(self)
         clip_bg.addButton(self.rad_clip_exact)
         clip_bg.addButton(self.rad_clip_collar)
@@ -592,12 +613,19 @@ class Era5StudioDialog(QDialog):
         cw_lay.addWidget(self.btn_add_single)
         ra_lay.addWidget(self.coastal_box)
 
-        # Dynamic Indonesia TZ Hint
+        # Dynamic Indonesia TZ Hint + one-click Set Auto Timezone action
+        self.tz_hint_box = QWidget()
+        tz_h_lay = QHBoxLayout(self.tz_hint_box)
+        tz_h_lay.setContentsMargins(6, 2, 6, 2)
         self.lbl_tz_hint = QLabel()
         self.lbl_tz_hint.setWordWrap(True)
         self.lbl_tz_hint.setStyleSheet("color: #1565C0;")
-        self.lbl_tz_hint.setVisible(False)
-        ra_lay.addWidget(self.lbl_tz_hint)
+        self.btn_fix_tz = QPushButton()
+        self.btn_fix_tz.clicked.connect(self._on_auto_timezone)
+        tz_h_lay.addWidget(self.lbl_tz_hint, 1)
+        tz_h_lay.addWidget(self.btn_fix_tz)
+        self.tz_hint_box.setVisible(False)
+        ra_lay.addWidget(self.tz_hint_box)
 
         lay.addWidget(self.grp_raster_area)
 
@@ -872,7 +900,10 @@ class Era5StudioDialog(QDialog):
             self.cmb_aoi_source.setItemText(1, tr(lg, "src_canvas"))
             self.cmb_aoi_source.setItemText(2, tr(lg, "src_manual"))
             self.lbl_aoi_layer.setText(tr(lg, "lbl_aoi_layer"))
-            self.extent_box.setTitle(tr(lg, "lbl_extent_title"))
+            if hasattr(self.extent_box, "setTitleBase"):
+                self.extent_box.setTitleBase(tr(lg, "lbl_extent_title"))
+            else:
+                self.extent_box.setTitle(tr(lg, "lbl_extent_title"))
             self.lbl_clip_mode.setText(tr(lg, "lbl_clip_mode"))
             self.rad_clip_exact.setText(tr(lg, "rad_clip_exact"))
             self.rad_clip_collar.setText(tr(lg, "rad_clip_collar"))
@@ -1016,10 +1047,13 @@ class Era5StudioDialog(QDialog):
         n, w, s, e = bbox_nwse
         wgs84 = QgsCoordinateReferenceSystem("EPSG:4326")
         rect = QgsRectangle(w, s, e, n)
+        self._syncing_extent = True
         try:
             self.extent_box.setOutputExtentFromUser(rect, wgs84)
         except Exception:
             pass
+        finally:
+            self._syncing_extent = False
 
     def _toggle_language(self):
         self.lang = "id" if self.lang == "en" else "en"
@@ -1029,8 +1063,16 @@ class Era5StudioDialog(QDialog):
 
     def _toggle_preview_panel(self, checked: bool):
         self.preview_panel.setVisible(checked)
+        screen = QGuiApplication.primaryScreen()
+        max_w = screen.availableGeometry().width() - 40 if screen else 1360
         if checked:
-            self._refresh_preview()
+            self._base_width = self.width()
+            target_w = min(self._base_width + self._preview_width + 20, max_w)
+            self.resize(target_w, self.height())
+            self.splitter.setSizes([max(640, target_w - self._preview_width), self._preview_width])
+            self._refresh_preview(zoom=True)
+        else:
+            self.resize(min(self._base_width, max_w), self.height())
 
     def _on_dataset_changed(self):
         if self._updating_ui:
@@ -1169,11 +1211,15 @@ class Era5StudioDialog(QDialog):
         is_lyr = src == "layer"
         self.lbl_aoi_layer.setEnabled(is_lyr)
         self.cmb_layer.setEnabled(is_lyr)
-        self.chk_selected_only.setEnabled(is_lyr and self.cmb_layer.currentLayer() is not None)
+        lyr = self.cmb_layer.currentLayer()
+        self.chk_selected_only.setEnabled(is_lyr and lyr is not None and lyr.selectedFeatureCount() > 0)
 
     def _on_aoi_source_changed(self):
+        if self._updating_ui:
+            return
         src = self.cmb_aoi_source.currentData() or "manual"
         if src == "canvas" and self.iface is not None and self.iface.mapCanvas() is not None:
+            self._syncing_extent = True
             try:
                 canvas = self.iface.mapCanvas()
                 ext = canvas.extent()
@@ -1181,8 +1227,13 @@ class Era5StudioDialog(QDialog):
                 self.extent_box.setOutputExtentFromUser(ext, crs)
             except Exception:
                 pass
+            finally:
+                self._syncing_extent = False
         elif src == "layer":
             self._on_aoi_layer_changed()
+            return
+        else:
+            self.chk_selected_only.setChecked(False)
         self._sync_ui_constraints()
         self._revalidate()
 
@@ -1190,13 +1241,31 @@ class Era5StudioDialog(QDialog):
         self._refresh_selected_count_label()
         lyr = self.cmb_layer.currentLayer()
         if lyr is not None and (self.cmb_aoi_source.currentData() == "layer"):
+            self._syncing_extent = True
             try:
                 ext = lyr.boundingBoxOfSelected() if (self.chk_selected_only.isChecked() and lyr.selectedFeatureCount() > 0) else lyr.extent()
                 if not ext.isEmpty():
-                    self.extent_box.setOutputExtentFromUser(ext, lyr.crs())
+                    self.extent_box.setOriginalExtent(ext, lyr.crs())
+                    self.extent_box.setOutputExtentFromOriginal()
             except Exception:
-                pass
+                try:
+                    self.extent_box.setOutputExtentFromUser(ext, lyr.crs())
+                except Exception:
+                    pass
+            finally:
+                self._syncing_extent = False
         self._sync_ui_constraints()
+        self._revalidate()
+
+    def _on_extent_changed(self):
+        if self._syncing_extent or self._updating_ui:
+            return
+        if self.cmb_aoi_source.currentData() == "layer":
+            self.cmb_aoi_source.blockSignals(True)
+            self.cmb_aoi_source.setCurrentIndex(self.cmb_aoi_source.findData("manual"))
+            self.cmb_aoi_source.blockSignals(False)
+            self.chk_selected_only.setChecked(False)
+            self._sync_ui_constraints()
         self._revalidate()
 
     def _refresh_selected_count_label(self):
@@ -1256,6 +1325,12 @@ class Era5StudioDialog(QDialog):
             self.tabs.setCurrentIndex(0)
         elif code == "tab2":
             self.tabs.setCurrentIndex(1)
+        elif code == "focus_api_key":
+            self.tabs.setCurrentIndex(2)
+            if self.txt_apikey.isEnabled():
+                self.txt_apikey.setFocus()
+            else:
+                self.chk_auto_rc.setFocus()
         elif code == "add_single":
             self.ds_checks["single"].setChecked(True)
             self._revalidate()
@@ -1369,7 +1444,11 @@ class Era5StudioDialog(QDialog):
             and cfg.bbox is not None
             and is_bbox_in_indonesia(cfg.bbox)
         )
-        self.lbl_tz_hint.setVisible(show_tz)
+        self.tz_hint_box.setVisible(show_tz)
+        if show_tz and cfg.bbox is not None:
+            mid_lon = (cfg.bbox[1] + cfg.bbox[3]) / 2.0
+            sug_tz = auto_timezone_from_lon(mid_lon)
+            self.btn_fix_tz.setText(tr(self.lang, "btn_set_auto_tz", tz=sug_tz))
 
         # Planned output files preview (single source of truth)
         preview_lines = [p.rel_path for p in val.planned_outputs[:25]]
@@ -1377,14 +1456,21 @@ class Era5StudioDialog(QDialog):
             preview_lines.append(f"... (+{len(val.planned_outputs) - 25} more)")
         self.txt_planned.setPlainText("\n".join(preview_lines))
 
-        self.preflight.set_validation(val, self.lang)
+        self.preflight.set_validation(val, self.lang, current_tab=self.tabs.currentIndex())
         self.lbl_summary.setText(val.summary_text)
         self._update_run_button_label()
         self._refresh_preview()
 
-    def _refresh_preview(self):
+    def _refresh_preview(self, zoom: bool = False):
         if not self.preview_panel.isVisible():
             return
+        mode = self.cmb_aoi_source.currentData() or "manual"
+        layer = self.cmb_layer.currentLayer() if mode == "layer" else None
+        src_names = {
+            "layer": f"Vector layer ({layer.name()})" if layer is not None else "Vector layer (none)",
+            "canvas": "Current map canvas",
+            "manual": "Manual bbox",
+        }
         self.preview_panel.update_preview(
             lang=self.lang,
             datasets=self._selected_datasets(),
@@ -1392,6 +1478,10 @@ class Era5StudioDialog(QDialog):
             clip_mode="collar" if self.rad_clip_collar.isChecked() else "exact",
             pt_lat=float(self.spn_lat.value()),
             pt_lon=float(self.spn_lon.value()),
+            source_label=src_names.get(mode, mode),
+            aoi_layer=layer,
+            selected_only=bool(self.chk_selected_only.isChecked()),
+            zoom=zoom,
         )
 
     def _update_run_button_label(self):
@@ -1402,6 +1492,12 @@ class Era5StudioDialog(QDialog):
             self.btn_run.setText(tr(self.lang, "btn_run"))
             valid = bool(self._last_validation and self._last_validation.is_valid)
             self.btn_run.setEnabled(valid)
+            tip = (
+                self._last_validation.errors[0]
+                if (self._last_validation and self._last_validation.errors)
+                else ""
+            )
+            self.btn_run.setToolTip(tip)
 
     def _log(self, level: str, text: str):
         ts = datetime.datetime.now().strftime("%H:%M:%S")
@@ -1547,7 +1643,7 @@ class Era5StudioDialog(QDialog):
             self.cmb_download_format.setCurrentIndex(0)
             self.cmb_aoi_source.setCurrentIndex(self.cmb_aoi_source.findData("manual"))
             self.chk_selected_only.setChecked(False)
-            self.rad_clip_collar.setChecked(True)
+            self.rad_clip_exact.setChecked(True)
             self._set_bbox(d["bbox"])
             self.spn_lat.setValue(d["pt_lat"])
             self.spn_lon.setValue(d["pt_lon"])
@@ -1601,7 +1697,7 @@ class Era5StudioDialog(QDialog):
         val = validate_before_run(cfg, lang=self.lang)
         self._last_validation = val
         if not val.is_valid:
-            self.preflight.set_validation(val, self.lang)
+            self.preflight.set_validation(val, self.lang, current_tab=self.tabs.currentIndex())
             self.msg_bar.pushWarning("ERA5 Studio", val.errors[0])
             return
 
@@ -1668,4 +1764,6 @@ class Era5StudioDialog(QDialog):
     def closeEvent(self, event):
         if self._active_task is not None:
             self.cancel_active_task()
+        if hasattr(self, "preview_panel") and self.preview_panel is not None:
+            self.preview_panel.cleanup()
         super().closeEvent(event)

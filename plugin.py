@@ -14,9 +14,9 @@ from .ui.main_dialog import Era5StudioDialog
 
 
 class Era5StudioPlugin:
-    """Registers toolbar icon and menu entry for ERA5 Studio."""
+    """Registers toolbar icon and Plugins menu entry for ERA5 Studio."""
 
-    MENU_NAME = "&ERA5 Studio"
+    MENU_NAME = "ERA5 Studio"
 
     def __init__(self, iface):
         self.iface = iface
@@ -36,12 +36,14 @@ class Era5StudioPlugin:
         self.action.triggered.connect(self.run)
 
         self.iface.addToolBarIcon(self.action)
-        self.iface.addPluginToRasterMenu(self.MENU_NAME, self.action)
+        self.iface.addPluginToMenu(self.MENU_NAME, self.action)
 
     def unload(self):
         if self.dialog is not None:
             try:
                 self.dialog.cancel_active_task()
+                if hasattr(self.dialog, "preview_panel") and self.dialog.preview_panel is not None:
+                    self.dialog.preview_panel.cleanup()
                 self.dialog.close()
                 self.dialog.deleteLater()
             except Exception:
@@ -49,7 +51,7 @@ class Era5StudioPlugin:
             self.dialog = None
 
         if self.action is not None:
-            self.iface.removePluginRasterMenu(self.MENU_NAME, self.action)
+            self.iface.removePluginMenu(self.MENU_NAME, self.action)
             self.iface.removeToolBarIcon(self.action)
             self.action.deleteLater()
             self.action = None

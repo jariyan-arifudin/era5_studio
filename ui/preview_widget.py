@@ -1,207 +1,316 @@
 # -*- coding: utf-8 -*-
 # SPDX-License-Identifier: GPL-2.0-or-later
-"""Lightweight optional EPSG:4326 Grid Preview widget using QPainter."""
+"""Live AOI & ERA5 EPSG:4326 Grid Preview panel embedded with QgsMapCanvas."""
 
 from __future__ import annotations
 
 import math
-from typing import Optional, Set, Tuple
+from typing import List, Optional, Set, Tuple
 
-from qgis.PyQt.QtCore import QRectF, Qt
-from qgis.PyQt.QtGui import QBrush, QColor, QFont, QPainter, QPalette, QPen
-from qgis.PyQt.QtWidgets import QLabel, QVBoxLayout, QWidget
+from qgis.PyQt.QtCore import QPointF, QRectF, Qt
+from qgis.PyQt.QtGui import QBrush, QColor, QPainter, QPen, QPolygonF
+from qgis.PyQt.QtWidgets import (
+    QCheckBox,
+    QFrame,
+    QHBoxLayout,
+    QLabel,
+    QPushButton,
+    QVBoxLayout,
+    QWidget,
+)
+from qgis.core import (
+    QgsCoordinateReferenceSystem,
+    QgsCoordinateTransform,
+    QgsGeometry,
+    QgsPointXY,
+    QgsProject,
+    QgsRectangle,
+)
+from qgis.gui import QgsMapCanvas, QgsMapCanvasItem
 
-from ..core.catalogs import DATASETS
+from ..core.catalogs import DATASETS, LAYER_GROUP_NAME
 from ..core.i18n import tr
 from ..core.qt_compat import qenum
 
+WGS84 = QgsCoordinateReferenceSystem("EPSG:4326")
 
-class _GridCanvas(QWidget):
-    """Draws native ERA5 grid spacing, AOI bbox, +1 px collar, and point marker."""
 
-    def __init__(self, parent=None):
-        super().__init__(parent)
-        self.setMinimumSize(280, 260)
-        self._datasets: Set[str] = {"land"}
-        self._bbox: Tuple[float, float, float, float] = (-7.55, 110.05, -8.22, 110.85)
-        self._clip_mode: str = "collar"
-        self._pt_lat: float = -7.7956
-        self._pt_lon: float = 110.3695
-        self._show_nodata_note: bool = True
+class Era5GridOverlayItem(QgsMapCanvasItem):
+    """Vector overlay rendering active AOI polygon/extent and native ERA5 grid cells."""
 
-    def update_state(
+    MAX_CELLS = 1600
+
+    def __init__(self, canvas: QgsMapCanvas):
+        super().__init__(canvas)
+        self._canvas = canvas
+        self.aoi_geoms_4326: List[QgsGeometry] = []
+        self.bbox_4326: Optional[QgsRectangle] = None
+        self.step_deg: float = 0.1
+        self.clip_mode: str = "exact"
+        self.show_graticule: bool = True
+        self.point_4326: Optional[QgsPointXY] = None
+        self.rendered_cells: int = 0
+        self.truncated: bool = False
+
+    def set_state(
         self,
-        datasets: Set[str],
-        bbox: Optional[Tuple[float, float, float, float]],
-        clip_mode: str,
-        pt_lat: float,
-        pt_lon: float,
+        bbox_4326: Optional[QgsRectangle],
+        aoi_geoms_4326: Optional[List[QgsGeometry]],
+        step_deg: float = 0.1,
+        clip_mode: str = "exact",
+        show_graticule: bool = True,
+        point_4326: Optional[QgsPointXY] = None,
     ):
-        self._datasets = set(datasets)
-        if bbox is not None and len(bbox) == 4 and bbox[0] > bbox[2] and bbox[3] > bbox[1]:
-            self._bbox = bbox
-        self._clip_mode = clip_mode
-        self._pt_lat = pt_lat
-        self._pt_lon = pt_lon
-        self._show_nodata_note = "land" in self._datasets and "single" not in self._datasets
+        self.prepareGeometryChange()
+        self.bbox_4326 = bbox_4326
+        self.aoi_geoms_4326 = aoi_geoms_4326 or []
+        self.step_deg = max(0.05, float(step_deg))
+        self.clip_mode = clip_mode
+        self.show_graticule = show_graticule
+        self.point_4326 = point_4326
+        self.updatePosition()
         self.update()
 
-    def paintEvent(self, event):
-        p = QPainter(self)
-        p.setRenderHint(qenum(QPainter, "RenderHint", "Antialiasing"), True)
+    def boundingRect(self) -> QRectF:
+        return QRectF(self._canvas.rect())
 
-        pal = self.palette()
-        bg = pal.color(qenum(QPalette, "ColorRole", "Base"))
-        fg = pal.color(qenum(QPalette, "ColorRole", "Text"))
-        mid = pal.color(qenum(QPalette, "ColorRole", "Mid"))
+    def _to_canvas_point(
+        self, pt_4326: QgsPointXY, xform: Optional[QgsCoordinateTransform]
+    ) -> QPointF:
+        pt_map = xform.transform(pt_4326) if xform is not None else pt_4326
+        return self.toCanvasCoordinates(pt_map)
 
-        w = float(self.width())
-        h = float(self.height())
-        p.fillRect(self.rect(), bg)
+    def _cell_polygon_canvas(
+        self,
+        x0: float,
+        y0: float,
+        x1: float,
+        y1: float,
+        xform: Optional[QgsCoordinateTransform],
+    ) -> QPolygonF:
+        corners = [
+            QgsPointXY(x0, y0),
+            QgsPointXY(x1, y0),
+            QgsPointXY(x1, y1),
+            QgsPointXY(x0, y1),
+        ]
+        return QPolygonF([self._to_canvas_point(c, xform) for c in corners])
 
-        # Neatline margin
-        pad_l, pad_r, pad_t, pad_b = 46.0, 14.0, 18.0, 34.0
-        plot = QRectF(pad_l, pad_t, max(40.0, w - pad_l - pad_r), max(40.0, h - pad_t - pad_b))
-
-        # Active cell size (finest raster dataset selected)
-        if "land" in self._datasets:
-            res = DATASETS["land"].resolution_deg
-            res_lbl = "0.1° (~9 km)"
-        elif "single" in self._datasets:
-            res = DATASETS["single"].resolution_deg
-            res_lbl = "0.25° (~31 km)"
-        elif "pressure" in self._datasets:
-            res = DATASETS["pressure"].resolution_deg
-            res_lbl = "0.25° (~31 km)"
+    def _draw_qgs_geom(
+        self,
+        painter: QPainter,
+        geom: QgsGeometry,
+        xform: Optional[QgsCoordinateTransform],
+    ):
+        if geom.isEmpty():
+            return
+        g = QgsGeometry(geom)
+        if xform is not None:
+            try:
+                g.transform(xform)
+            except Exception:
+                return
+        if g.isMultipart():
+            polys = g.asMultiPolygon()
         else:
-            res = 0.25
-            res_lbl = "Point CSV"
+            single = g.asPolygon()
+            polys = [single] if single else []
 
-        n, west, s, east = self._bbox
-        # Expand viewport by 2 pixels around AOI (or 3 for collar clarity)
-        pad_deg = res * 2.5
-        vn, vs = min(90.0, n + pad_deg), max(-90.0, s - pad_deg)
-        vw, ve = max(-180.0, west - pad_deg), min(180.0, east + pad_deg)
-        span_x = max(res, ve - vw)
-        span_y = max(res, vn - vs)
+        for poly in polys:
+            for ring_idx, ring in enumerate(poly):
+                if not ring:
+                    continue
+                qpoly = QPolygonF([self.toCanvasCoordinates(pt) for pt in ring])
+                if ring_idx == 0:
+                    painter.drawPolygon(qpoly)
+                else:
+                    painter.drawPolyline(qpoly)
 
-        def to_xy(lon: float, lat: float) -> Tuple[float, float]:
-            x = plot.left() + ((lon - vw) / span_x) * plot.width()
-            y = plot.top() + ((vn - lat) / span_y) * plot.height()
-            return x, y
+    def paint(self, painter: QPainter, option=None, widget=None):
+        if self.bbox_4326 is None or self.bbox_4326.isEmpty() or self.bbox_4326.isNull():
+            return
 
-        # Draw grid cells inside viewport (cap lines to keep crisp even on huge bboxes)
-        col_start = math.floor(vw / res) * res
-        row_start = math.floor(vs / res) * res
-        max_cols = int(math.ceil(span_x / res)) + 1
-        max_rows = int(math.ceil(span_y / res)) + 1
-        step_x = res * max(1, max_cols // 20)
-        step_y = res * max(1, max_rows // 16)
+        dest_crs = self._canvas.mapSettings().destinationCrs()
+        xform = None
+        if dest_crs.isValid() and dest_crs != WGS84:
+            xform = QgsCoordinateTransform(WGS84, dest_crs, QgsProject.instance())
 
-        grid_pen = QPen(mid, 0.8)
-        p.setPen(grid_pen)
-        p.save()
-        p.setClipRect(plot)
+        pen_dash = qenum(Qt, "PenStyle", "DashLine")
+        pen_solid = qenum(Qt, "PenStyle", "SolidLine")
 
-        # Conceptual coastal hatching on southern 20% strip when ERA5-Land only
-        if self._show_nodata_note:
-            hatch_color = QColor(fg.red(), fg.green(), fg.blue(), 42)
-            p.fillRect(
-                QRectF(plot.left(), plot.top() + plot.height() * 0.78, plot.width(), plot.height() * 0.22),
-                QBrush(hatch_color, qenum(Qt, "BrushStyle", "BDiagPattern")),
+        painter.save()
+        painter.setRenderHint(qenum(QPainter, "RenderHint", "Antialiasing"), True)
+
+        s = self.step_deg
+        w = math.floor(self.bbox_4326.xMinimum() / s) * s
+        e = math.ceil(self.bbox_4326.xMaximum() / s) * s
+        lat_s = math.floor(self.bbox_4326.yMinimum() / s) * s
+        lat_n = math.ceil(self.bbox_4326.yMaximum() / s) * s
+
+        n_cols = max(1, int(round((e - w) / s)))
+        n_rows = max(1, int(round((lat_n - lat_s) / s)))
+        self.truncated = (n_cols * n_rows) > self.MAX_CELLS
+        self.rendered_cells = 0
+
+        # Graticule lines
+        if self.show_graticule and n_cols <= 60 and n_rows <= 60:
+            painter.setPen(QPen(QColor(80, 95, 110, 95), 0.8, pen_dash))
+            for c in range(n_cols + 1):
+                lon = w + c * s
+                p0 = self._to_canvas_point(QgsPointXY(lon, lat_s), xform)
+                p1 = self._to_canvas_point(QgsPointXY(lon, lat_n), xform)
+                painter.drawLine(p0, p1)
+            for r in range(n_rows + 1):
+                lat = lat_s + r * s
+                p0 = self._to_canvas_point(QgsPointXY(w, lat), xform)
+                p1 = self._to_canvas_point(QgsPointXY(e, lat), xform)
+                painter.drawLine(p0, p1)
+
+        # Native ERA5 cells (exact AOI intersection + optional +1 px collar)
+        if not self.truncated:
+            inside_cells: Set[Tuple[int, int]] = set()
+            use_poly = len(self.aoi_geoms_4326) > 0
+            for r in range(n_rows):
+                y0 = lat_s + r * s
+                y1 = y0 + s
+                for c in range(n_cols):
+                    x0 = w + c * s
+                    x1 = x0 + s
+                    if not use_poly:
+                        inside_cells.add((r, c))
+                    else:
+                        cell_geom = QgsGeometry.fromRect(QgsRectangle(x0, y0, x1, y1))
+                        if any(cell_geom.intersects(g) for g in self.aoi_geoms_4326):
+                            inside_cells.add((r, c))
+
+            collar_cells: Set[Tuple[int, int]] = set()
+            if self.clip_mode == "collar":
+                for r, c in inside_cells:
+                    for dr in (-1, 0, 1):
+                        for dc in (-1, 0, 1):
+                            nb = (r + dr, c + dc)
+                            if nb not in inside_cells:
+                                collar_cells.add(nb)
+
+            if collar_cells:
+                painter.setPen(QPen(QColor(204, 138, 10, 220), 1.1, pen_dash))
+                painter.setBrush(QBrush(QColor(230, 168, 36, 40)))
+                for r, c in collar_cells:
+                    x0 = w + c * s
+                    y0 = lat_s + r * s
+                    painter.drawPolygon(self._cell_polygon_canvas(x0, y0, x0 + s, y0 + s, xform))
+
+            painter.setPen(QPen(QColor(31, 95, 139, 185), 0.9, pen_solid))
+            painter.setBrush(QBrush(QColor(31, 95, 139, 55)))
+            for r, c in inside_cells:
+                x0 = w + c * s
+                y0 = lat_s + r * s
+                painter.drawPolygon(self._cell_polygon_canvas(x0, y0, x0 + s, y0 + s, xform))
+
+            self.rendered_cells = len(inside_cells) + len(collar_cells)
+
+        # AOI outline
+        painter.setPen(QPen(QColor(185, 56, 44, 240), 2.0, pen_solid))
+        painter.setBrush(QBrush(QColor(185, 56, 44, 26)))
+        if self.aoi_geoms_4326:
+            for geom in self.aoi_geoms_4326:
+                self._draw_qgs_geom(painter, geom, xform)
+        else:
+            rect_poly = self._cell_polygon_canvas(
+                self.bbox_4326.xMinimum(),
+                self.bbox_4326.yMinimum(),
+                self.bbox_4326.xMaximum(),
+                self.bbox_4326.yMaximum(),
+                xform,
             )
+            painter.drawPolygon(rect_poly)
 
-        # Grid lines
-        lon = col_start
-        guard = 0
-        while lon <= ve + step_x and guard < 60:
-            x, _ = to_xy(lon, vs)
-            p.drawLine(int(x), int(plot.top()), int(x), int(plot.bottom()))
-            lon += step_x
-            guard += 1
+        # Optional Time-Series point marker
+        if self.point_4326 is not None:
+            ppt = self._to_canvas_point(self.point_4326, xform)
+            painter.setPen(QPen(QColor(255, 255, 255), 1.4))
+            painter.setBrush(QBrush(QColor(25, 118, 210)))
+            painter.drawEllipse(ppt, 5.0, 5.0)
 
-        lat = row_start
-        guard = 0
-        while lat <= vn + step_y and guard < 60:
-            _, y = to_xy(vw, lat)
-            p.drawLine(int(plot.left()), int(y), int(plot.right()), int(y))
-            lat += step_y
-            guard += 1
-
-        # Draw +1 px collar box if enabled
-        if self._clip_mode == "collar" and (self._datasets & {"land", "single", "pressure"}):
-            cn = math.ceil(n / res) * res + res
-            cs = math.floor(s / res) * res - res
-            cw = math.floor(west / res) * res - res
-            ce = math.ceil(east / res) * res + res
-            cx0, cy0 = to_xy(cw, cn)
-            cx1, cy1 = to_xy(ce, cs)
-            collar_rect = QRectF(cx0, cy0, cx1 - cx0, cy1 - cy0)
-            p.fillRect(collar_rect, QColor(230, 168, 36, 38))
-            p.setPen(QPen(QColor(204, 138, 10), 1.6, qenum(Qt, "PenStyle", "DashLine")))
-            p.drawRect(collar_rect)
-
-        # Draw AOI bounding rectangle
-        if self._datasets & {"land", "single", "pressure"}:
-            ax0, ay0 = to_xy(west, n)
-            ax1, ay1 = to_xy(east, s)
-            aoi_rect = QRectF(ax0, ay0, ax1 - ax0, ay1 - ay0)
-            p.fillRect(aoi_rect, QColor(196, 44, 44, 28))
-            p.setPen(QPen(QColor(196, 44, 44), 1.8))
-            p.drawRect(aoi_rect)
-
-        # Draw Time-series point marker if active
-        if "timeseries" in self._datasets:
-            px, py = to_xy(self._pt_lon, self._pt_lat)
-            p.setPen(QPen(QColor(255, 255, 255), 1.5))
-            p.setBrush(QBrush(QColor(25, 118, 210)))
-            p.drawEllipse(QRectF(px - 5, py - 5, 10, 10))
-
-        p.restore()
-
-        # Neatline border
-        p.setPen(QPen(fg, 1.0))
-        p.setBrush(qenum(Qt, "BrushStyle", "NoBrush"))
-        p.drawRect(plot)
-
-        # Axis ticks
-        font = QFont()
-        font.setPointSize(8)
-        p.setFont(font)
-        p.setPen(fg)
-        p.drawText(QRectF(2, plot.top() - 4, pad_l - 6, 16), qenum(Qt, "AlignmentFlag", "AlignRight"), f"{vn:.2f}°")
-        p.drawText(QRectF(2, plot.bottom() - 10, pad_l - 6, 16), qenum(Qt, "AlignmentFlag", "AlignRight"), f"{vs:.2f}°")
-        p.drawText(QRectF(plot.left(), plot.bottom() + 4, 80, 14), qenum(Qt, "AlignmentFlag", "AlignLeft"), f"{vw:.2f}°")
-        p.drawText(QRectF(plot.right() - 80, plot.bottom() + 4, 80, 14), qenum(Qt, "AlignmentFlag", "AlignRight"), f"{ve:.2f}°")
-
-        # Resolution & Legend strip below plot
-        p.drawText(
-            QRectF(pad_l, plot.bottom() + 18, plot.width(), 14),
-            qenum(Qt, "AlignmentFlag", "AlignLeft"),
-            f"Grid: {res_lbl} · Mode: {self._clip_mode}",
-        )
-        p.end()
+        painter.restore()
 
 
 class GridPreviewPanel(QWidget):
-    """Collapsible side panel wrapping _GridCanvas + concise legend labels."""
+    """Collapsible right panel embedding a real QgsMapCanvas synced with the project."""
 
-    def __init__(self, parent=None):
+    def __init__(self, iface=None, parent=None, output_group_name: str = LAYER_GROUP_NAME):
         super().__init__(parent)
-        self.setMinimumWidth(300)
+        self.iface = iface
+        self.output_group_name = output_group_name
+        self._last_zoom_extent_4326: Optional[QgsRectangle] = None
+        self._last_state: Optional[dict] = None
+
+        self.setMinimumWidth(380)
         lay = QVBoxLayout(self)
         lay.setContentsMargins(6, 4, 6, 4)
-        lay.setSpacing(4)
+        lay.setSpacing(5)
 
         self.lbl_title = QLabel("<b>EPSG:4326 Grid Preview</b>")
         lay.addWidget(self.lbl_title)
 
-        self.canvas = _GridCanvas(self)
+        tb = QHBoxLayout()
+        tb.setSpacing(6)
+        self.chk_bg_layers = QCheckBox("Project Layers")
+        self.chk_bg_layers.setChecked(True)
+        self.chk_grat = QCheckBox("Graticule")
+        self.chk_grat.setChecked(True)
+        self.btn_zoom_aoi = QPushButton("Zoom to AOI")
+        tb.addWidget(self.chk_bg_layers)
+        tb.addWidget(self.chk_grat)
+        tb.addStretch(1)
+        tb.addWidget(self.btn_zoom_aoi)
+        lay.addLayout(tb)
+
+        self.canvas = QgsMapCanvas(self)
+        self.canvas.setMinimumSize(360, 290)
+        self.canvas.setFrameShape(qenum(QFrame, "Shape", "StyledPanel"))
+        self.canvas.enableAntiAliasing(True)
         lay.addWidget(self.canvas, 1)
+
+        self.overlay = Era5GridOverlayItem(self.canvas)
 
         self.lbl_legend = QLabel()
         self.lbl_legend.setWordWrap(True)
+        self.lbl_meta = QLabel()
+        self.lbl_meta.setWordWrap(True)
+        self.lbl_meta.setStyleSheet("color: #555555; font-size: 11px;")
         lay.addWidget(self.lbl_legend)
+        lay.addWidget(self.lbl_meta)
+
+        self.chk_bg_layers.toggled.connect(self._on_bg_toggle)
+        self.chk_grat.toggled.connect(self._on_grat_toggle)
+        self.btn_zoom_aoi.clicked.connect(self.zoom_to_aoi)
+
+    def _collect_project_layers(self, aoi_layer=None):
+        root = QgsProject.instance().layerTreeRoot()
+        out_grp = root.findGroup(self.output_group_name)
+        skip_ids = {tl.layerId() for tl in out_grp.findLayers()} if out_grp else set()
+
+        chosen = []
+        seen = set()
+        if aoi_layer is not None and aoi_layer.isValid():
+            chosen.append(aoi_layer)
+            seen.add(aoi_layer.id())
+
+        if self.chk_bg_layers.isChecked() and self.iface is not None and self.iface.mapCanvas() is not None:
+            for lyr in self.iface.mapCanvas().layers():
+                if lyr is not None and lyr.isValid() and lyr.id() not in seen and lyr.id() not in skip_ids:
+                    chosen.append(lyr)
+                    seen.add(lyr.id())
+        return chosen
+
+    def _on_bg_toggle(self, _checked: bool):
+        if self._last_state is not None:
+            self.update_preview(**self._last_state, zoom=False)
+
+    def _on_grat_toggle(self, checked: bool):
+        self.overlay.show_graticule = checked
+        self.overlay.update()
 
     def update_preview(
         self,
@@ -211,17 +320,131 @@ class GridPreviewPanel(QWidget):
         clip_mode: str,
         pt_lat: float,
         pt_lon: float,
+        source_label: str = "Manual bbox",
+        aoi_layer=None,
+        selected_only: bool = False,
+        zoom: bool = False,
     ):
+        self._last_state = dict(
+            lang=lang,
+            datasets=set(datasets),
+            bbox=bbox,
+            clip_mode=clip_mode,
+            pt_lat=pt_lat,
+            pt_lon=pt_lon,
+            source_label=source_label,
+            aoi_layer=aoi_layer,
+            selected_only=selected_only,
+        )
+
         self.lbl_title.setText(f"<b>{tr(lang, 'preview_title')}</b>")
+
+        if "land" in datasets:
+            step_deg = DATASETS["land"].resolution_deg
+            res_lbl = "~9 km"
+        elif "single" in datasets:
+            step_deg = DATASETS["single"].resolution_deg
+            res_lbl = "~31 km"
+        elif "pressure" in datasets:
+            step_deg = DATASETS["pressure"].resolution_deg
+            res_lbl = "~31 km"
+        else:
+            step_deg = 0.25
+            res_lbl = "Point CSV"
+
+        bbox_4326 = None
+        if bbox is not None and len(bbox) == 4 and bbox[0] > bbox[2] and bbox[3] > bbox[1]:
+            n, w, s, e = bbox
+            bbox_4326 = QgsRectangle(w, s, e, n)
+
+        if self.iface is not None and self.iface.mapCanvas() is not None:
+            main_canvas = self.iface.mapCanvas()
+            dest_crs = main_canvas.mapSettings().destinationCrs()
+            if dest_crs.isValid():
+                self.canvas.setDestinationCrs(dest_crs)
+            self.canvas.setCanvasColor(main_canvas.canvasColor())
+
+        layers = self._collect_project_layers(aoi_layer=aoi_layer)
+        self.canvas.setLayers(layers)
+
+        aoi_geoms_4326: List[QgsGeometry] = []
+        if aoi_layer is not None and aoi_layer.isValid():
+            lyr_crs = aoi_layer.crs()
+            to_4326 = (
+                QgsCoordinateTransform(lyr_crs, WGS84, QgsProject.instance())
+                if lyr_crs.isValid() and lyr_crs != WGS84
+                else None
+            )
+            feats = aoi_layer.selectedFeatures() if selected_only else aoi_layer.getFeatures()
+            for idx, feat in enumerate(feats):
+                if idx >= 500:
+                    break
+                g = feat.geometry()
+                if g and not g.isEmpty():
+                    g_copy = QgsGeometry(g)
+                    if to_4326 is not None:
+                        try:
+                            g_copy.transform(to_4326)
+                        except Exception:
+                            continue
+                    aoi_geoms_4326.append(g_copy)
+
+        pt = QgsPointXY(pt_lon, pt_lat) if "timeseries" in datasets else None
+        self.overlay.set_state(
+            bbox_4326=bbox_4326,
+            aoi_geoms_4326=aoi_geoms_4326,
+            step_deg=step_deg,
+            clip_mode=clip_mode,
+            show_graticule=self.chk_grat.isChecked(),
+            point_4326=pt,
+        )
+
+        self._last_zoom_extent_4326 = QgsRectangle(bbox_4326) if bbox_4326 is not None else None
+        if zoom:
+            self.zoom_to_aoi()
+        self.canvas.refresh()
+
         parts = [
-            "<span style='color:#C42C2C;'>■</span> AOI",
+            "<span style='color:#B9382C;'><b>■</b></span> AOI",
+            f"<span style='color:#1F5F8B;'><b>□</b></span> Grid {step_deg}° ({res_lbl})",
         ]
         if clip_mode == "collar":
-            parts.append("<span style='color:#CC8A0A;'>□</span> +1 px collar")
+            parts.append("<span style='color:#CC8A0A;'><b>--</b></span> Collar +1 px")
         if "timeseries" in datasets:
-            parts.append("<span style='color:#1976D2;'>●</span> Point")
+            parts.append("<span style='color:#1976D2;'><b>●</b></span> Point")
         legend_html = " &nbsp;&nbsp; ".join(parts)
         if "land" in datasets and "single" not in datasets:
             legend_html += f"<br>{tr(lang, 'preview_note_nodata')}"
         self.lbl_legend.setText(legend_html)
-        self.canvas.update_state(datasets, bbox, clip_mode, pt_lat, pt_lon)
+
+        if self.overlay.truncated:
+            self.lbl_meta.setText(
+                f"Source: {source_label} · Clip: {clip_mode} · Zoom in / narrow bbox to display individual grid cells."
+            )
+        else:
+            self.lbl_meta.setText(
+                f"Source: {source_label} · Clip: {clip_mode} · {self.overlay.rendered_cells} grid cell(s)"
+            )
+
+    def zoom_to_aoi(self):
+        if self._last_zoom_extent_4326 is None or self._last_zoom_extent_4326.isEmpty():
+            return
+        ext = QgsRectangle(self._last_zoom_extent_4326)
+        dest_crs = self.canvas.mapSettings().destinationCrs()
+        if dest_crs.isValid() and dest_crs != WGS84:
+            xform = QgsCoordinateTransform(WGS84, dest_crs, QgsProject.instance())
+            try:
+                ext = xform.transformBoundingBox(ext)
+            except Exception:
+                pass
+        ext.scale(1.22)
+        self.canvas.setExtent(ext)
+        self.canvas.refresh()
+
+    def cleanup(self):
+        """Release map canvas references cleanly on dialog close/unload."""
+        try:
+            self.canvas.stopRendering()
+            self.canvas.setLayers([])
+        except Exception:
+            pass

@@ -23,7 +23,7 @@ from ..core.planner import PreflightItem, ValidationResult
 class PreflightValidatorWidget(QFrame):
     """Compact real-time validation strip placed above the Execution Log."""
 
-    quickFixRequested = pyqtSignal(str)  # "settings" | "tab1" | "tab2" | "add_single"
+    quickFixRequested = pyqtSignal(str)  # "settings" | "focus_api_key" | "tab1" | "tab2" | "add_single"
 
     def __init__(self, parent=None):
         super().__init__(parent)
@@ -40,7 +40,7 @@ class PreflightValidatorWidget(QFrame):
         hdr = QHBoxLayout()
         hdr.setSpacing(6)
         self.lbl_summary = QLabel()
-        self.lbl_summary.setWordWrap(True)
+        self.lbl_summary.setWordWrap(False)
         hdr.addWidget(self.lbl_summary, 1)
 
         self.actions_container = QWidget(self)
@@ -71,7 +71,7 @@ class PreflightValidatorWidget(QFrame):
         self.lbl_details.setVisible(self._expanded)
         self.btn_toggle.setText(tr(self._lang, "btn_hide" if self._expanded else "btn_details"))
 
-    def set_validation(self, val: ValidationResult, lang: str = "en"):
+    def set_validation(self, val: ValidationResult, lang: str = "en", current_tab: int = 0):
         self._lang = lang
         self._last_result = val
         self.btn_toggle.setText(tr(lang, "btn_hide" if self._expanded else "btn_details"))
@@ -101,14 +101,26 @@ class PreflightValidatorWidget(QFrame):
                 if it.level == "warn" and it.fix_action and it.fix_action not in seen_fixes:
                     seen_fixes.append(it.fix_action)
 
+        # Contextual Quick Fix: never show "Go to Settings" while already on Tab 3
         label_map = {
             "settings": tr(lang, "btn_fix_settings"),
+            "focus_api_key": tr(lang, "btn_fix_apikey"),
             "tab1": tr(lang, "btn_fix_tab1"),
             "tab2": tr(lang, "btn_fix_tab2"),
             "add_single": tr(lang, "btn_add_single"),
         }
-        for fix_code in seen_fixes[:2]:
-            btn = QPushButton(label_map.get(fix_code, fix_code))
+        contextual_fixes = []
+        for fix_code in seen_fixes:
+            if fix_code == "settings" and current_tab == 2:
+                fix_code = "focus_api_key"
+            elif fix_code == "tab1" and current_tab == 0:
+                continue
+            elif fix_code == "tab2" and current_tab == 1:
+                continue
+            contextual_fixes.append((fix_code, label_map.get(fix_code, fix_code)))
+
+        for fix_code, btn_label in contextual_fixes[:1]:
+            btn = QPushButton(btn_label)
             btn.clicked.connect(lambda _checked=False, code=fix_code: self.quickFixRequested.emit(code))
             self.actions_lay.addWidget(btn)
 

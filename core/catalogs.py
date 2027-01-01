@@ -314,7 +314,7 @@ def default_state_dict() -> dict:
         "conv_wind": False,
         "aoi_source": "manual",
         "selected_only": False,
-        "clip_mode": "collar",
+        "clip_mode": "exact",
         "bbox": (-7.55, 110.05, -8.22, 110.85),  # (N, W, S, E) default Yogyakarta example
         "pt_lat": -7.7956,
         "pt_lon": 110.3695,
