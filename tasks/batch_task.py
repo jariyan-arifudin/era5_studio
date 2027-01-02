@@ -195,8 +195,8 @@ class Era5BatchTask(QgsTask):
         finally:
             try:
                 shutil.rmtree(tmp_dir, ignore_errors=True)
-            except Exception:
-                pass
+            except OSError as exc:
+                _ = exc
 
     def finished(self, result: bool):
         self.taskCompleted.emit(

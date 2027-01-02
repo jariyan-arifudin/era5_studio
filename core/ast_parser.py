@@ -221,8 +221,8 @@ def parse_cds_snippet(raw_text: str) -> ParseResult:
                 if isinstance(maybe_dict, dict):
                     request_dict = maybe_dict
                     warnings.append("Parsed as raw Python dictionary (no dataset name found).")
-            except Exception:
-                pass
+            except (SyntaxError, ValueError, TypeError) as exc:
+                warnings.append(f"Ignored non-dict snippet: {exc}")
 
     if request_dict is None:
         return ParseResult(

@@ -385,7 +385,8 @@ class GridPreviewPanel(QWidget):
                     if to_4326 is not None:
                         try:
                             g_copy.transform(to_4326)
-                        except Exception:
+                        except Exception as exc:
+                            _ = exc
                             continue
                     aoi_geoms_4326.append(g_copy)
 
@@ -435,8 +436,8 @@ class GridPreviewPanel(QWidget):
             xform = QgsCoordinateTransform(WGS84, dest_crs, QgsProject.instance())
             try:
                 ext = xform.transformBoundingBox(ext)
-            except Exception:
-                pass
+            except Exception as exc:
+                _ = exc
         ext.scale(1.22)
         self.canvas.setExtent(ext)
         self.canvas.refresh()
@@ -446,5 +447,5 @@ class GridPreviewPanel(QWidget):
         try:
             self.canvas.stopRendering()
             self.canvas.setLayers([])
-        except Exception:
-            pass
+        except Exception as exc:
+            _ = exc

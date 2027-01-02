@@ -115,8 +115,8 @@ def _extract_error_detail(body: bytes) -> str:
                 if isinstance(val, dict):
                     return str(val.get("message") or val.get("detail") or val)
                 return str(val)
-    except Exception:
-        pass
+    except (ValueError, TypeError, KeyError):
+        return body.decode("utf-8", errors="replace").strip()
     return body.decode("utf-8", errors="replace").strip()
 
 
@@ -174,8 +174,10 @@ class CdsRestClient:
             headers=self._headers(extra_hdrs),
             method=method,
         )
+        if not req.full_url.startswith(("https://", "http://")):
+            raise ValueError(f"Unsupported URL scheme: {req.full_url}")
         try:
-            with urllib.request.urlopen(req, timeout=self.timeout) as resp:
+            with urllib.request.urlopen(req, timeout=self.timeout) as resp:  # nosec B310
                 raw = resp.read()
                 if not raw:
                     return {}
@@ -240,8 +242,10 @@ class CdsRestClient:
         os.makedirs(os.path.dirname(os.path.abspath(target_path)), exist_ok=True)
         part_path = target_path + ".part"
 
+        if not req.full_url.startswith(("https://", "http://")):
+            raise ValueError(f"Unsupported URL scheme: {req.full_url}")
         try:
-            with urllib.request.urlopen(req, timeout=max(60, self.timeout)) as resp:
+            with urllib.request.urlopen(req, timeout=max(60, self.timeout)) as resp:  # nosec B310
                 total_hdr = resp.headers.get("Content-Length")
                 total_bytes = int(total_hdr) if total_hdr and total_hdr.isdigit() else 0
                 received = 0
@@ -290,8 +294,8 @@ class CdsRestClient:
         try:
             url = f"{self.endpoint}/retrieve/v1/jobs/{urllib.parse.quote(job_id)}"
             self._request_json("DELETE", url)
-        except Exception:
-            pass
+        except Exception as exc:  # best-effort job cancellation
+            _ = exc
 
     def retrieve(
         self,

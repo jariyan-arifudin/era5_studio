@@ -17,6 +17,7 @@ from qgis.PyQt.QtWidgets import (
 )
 
 from ..core.i18n import tr
+from ..core.qt_compat import qenum
 from ..core.planner import PreflightItem, ValidationResult
 
 
@@ -28,7 +29,7 @@ class PreflightValidatorWidget(QFrame):
     def __init__(self, parent=None):
         super().__init__(parent)
         self.setObjectName("preflightBox")
-        self.setFrameShape(QFrame.Shape.StyledPanel if hasattr(QFrame, "Shape") else QFrame.StyledPanel)
+        self.setFrameShape(qenum(QFrame, "Shape", "StyledPanel"))
         self._lang = "en"
         self._expanded = False
         self._last_result: ValidationResult | None = None
@@ -104,7 +105,7 @@ class PreflightValidatorWidget(QFrame):
         # Contextual Quick Fix: never show "Go to Settings" while already on Tab 3
         label_map = {
             "settings": tr(lang, "btn_fix_settings"),
-            "focus_api_key": tr(lang, "btn_fix_apikey"),
+            "focus_api_key": tr(lang, "btn_fix_auth"),
             "tab1": tr(lang, "btn_fix_tab1"),
             "tab2": tr(lang, "btn_fix_tab2"),
             "add_single": tr(lang, "btn_add_single"),

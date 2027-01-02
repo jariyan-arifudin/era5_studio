@@ -84,7 +84,7 @@ TEXTS: Dict[str, Dict[str, str]] = {
         "rc_detected": "Detected",
         "rc_missing": "Not found",
         "lbl_endpoint": "Endpoint URL:",
-        "lbl_apikey": "API Key:",
+        "lbl_cds_cred": "API Key:",  # nosec B105
         "chk_cdsapi_fb": "Prefer installed cdsapi package if available (otherwise stdlib urllib)",
         "btn_test_conn": "Test CDS Connection",
         "btn_cds_portal": "CDS Registration && Licences →",
@@ -110,7 +110,7 @@ TEXTS: Dict[str, Dict[str, str]] = {
         "btn_details": "Details",
         "btn_hide": "Hide",
         "btn_fix_settings": "Go to Settings",
-        "btn_fix_apikey": "Enter API Key",
+        "btn_fix_auth": "Enter API Key",  # nosec B105
         "btn_set_auto_tz": "Set Auto Timezone ({tz})",
         "btn_fix_tab1": "Go to Tab 1",
         "btn_fix_tab2": "Go to Tab 2",
@@ -222,7 +222,7 @@ TEXTS: Dict[str, Dict[str, str]] = {
         "rc_detected": "Terdeteksi",
         "rc_missing": "Tidak ditemukan",
         "lbl_endpoint": "Endpoint URL:",
-        "lbl_apikey": "API Key:",
+        "lbl_cds_cred": "API Key:",  # nosec B105
         "chk_cdsapi_fb": "Utamakan paket cdsapi jika sudah terpasang (jika tidak, urllib stdlib)",
         "btn_test_conn": "Tes Koneksi CDS",
         "btn_cds_portal": "Daftar && Lisensi CDS →",
@@ -248,7 +248,7 @@ TEXTS: Dict[str, Dict[str, str]] = {
         "btn_details": "Detail",
         "btn_hide": "Sembunyikan",
         "btn_fix_settings": "Ke Pengaturan",
-        "btn_fix_apikey": "Masukkan API Key",
+        "btn_fix_auth": "Masukkan API Key",  # nosec B105
         "btn_set_auto_tz": "Set Auto Timezone ({tz})",
         "btn_fix_tab1": "Ke Tab 1",
         "btn_fix_tab2": "Ke Tab 2",

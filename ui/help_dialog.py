@@ -45,8 +45,8 @@ class HelpDialog(QDialog):
         lay.addLayout(btns)
 
     def _html_en(self) -> str:
-        return f"""
-        <h3>ERA5 Studio v{PLUGIN_VERSION} (Unofficial QGIS Plugin)</h3>
+        html = """
+        <h3>ERA5 Studio v__VERSION__ (Unofficial QGIS Plugin)</h3>
         <p>Independent open-source plugin — <b>not</b> affiliated with or endorsed by ECMWF or Copernicus C3S.</p>
         <h4>Quick Start</h4>
         <ol>
@@ -63,6 +63,7 @@ class HelpDialog(QDialog):
           <li><b>Attribution:</b> <code>CITATIONS_AND_LICENSE.txt</code> is always written to the output root folder.</li>
         </ul>
         """
+        return html.replace("__VERSION__", str(PLUGIN_VERSION))
 
     def _html_id(self) -> str:
         return f"""

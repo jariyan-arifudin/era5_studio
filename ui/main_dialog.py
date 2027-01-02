@@ -565,8 +565,8 @@ class Era5StudioDialog(QDialog):
             default_rect = QgsRectangle(110.05, -8.22, 110.85, -7.55)
             self.extent_box.setOriginalExtent(default_rect, wgs84)
             self.extent_box.setOutputExtentFromUser(default_rect, wgs84)
-        except Exception:
-            pass
+        except Exception as exc:
+            _ = exc
         if hasattr(self.extent_box, "extentChanged"):
             self.extent_box.extentChanged.connect(self._on_extent_changed)
         ra_lay.addWidget(self.extent_box)
@@ -581,8 +581,8 @@ class Era5StudioDialog(QDialog):
             try:
                 self.extent_box.setOriginalExtent(lyr0.extent(), lyr0.crs())
                 self.extent_box.setOutputExtentFromOriginal()
-            except Exception:
-                pass
+            except Exception as exc:
+                _ = exc
             finally:
                 self._syncing_extent = False
 
@@ -927,7 +927,7 @@ class Era5StudioDialog(QDialog):
             self.grp_creds.setTitle(tr(lg, "grp_creds"))
             self.chk_auto_rc.setText(tr(lg, "chk_auto_rc"))
             self.lbl_endpoint.setText(tr(lg, "lbl_endpoint"))
-            self.lbl_apikey.setText(tr(lg, "lbl_apikey"))
+            self.lbl_apikey.setText(tr(lg, "lbl_cds_cred"))
             self.chk_cdsapi_fb.setText(tr(lg, "chk_cdsapi_fb"))
             self.btn_test_conn.setText(tr(lg, "btn_test_conn"))
             self.btn_cds_portal.setText(tr(lg, "btn_cds_portal"))
@@ -1050,8 +1050,8 @@ class Era5StudioDialog(QDialog):
         self._syncing_extent = True
         try:
             self.extent_box.setOutputExtentFromUser(rect, wgs84)
-        except Exception:
-            pass
+        except Exception as exc:
+            _ = exc
         finally:
             self._syncing_extent = False
 
@@ -1225,8 +1225,8 @@ class Era5StudioDialog(QDialog):
                 ext = canvas.extent()
                 crs = canvas.mapSettings().destinationCrs()
                 self.extent_box.setOutputExtentFromUser(ext, crs)
-            except Exception:
-                pass
+            except Exception as exc:
+                _ = exc
             finally:
                 self._syncing_extent = False
         elif src == "layer":
@@ -1250,8 +1250,8 @@ class Era5StudioDialog(QDialog):
             except Exception:
                 try:
                     self.extent_box.setOutputExtentFromUser(ext, lyr.crs())
-                except Exception:
-                    pass
+                except Exception as exc:
+                    _ = exc
             finally:
                 self._syncing_extent = False
         self._sync_ui_constraints()

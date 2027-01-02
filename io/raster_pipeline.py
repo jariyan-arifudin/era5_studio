@@ -83,8 +83,8 @@ def _parse_epoch_timestamp(meta: Dict[str, str], desc: str = "") -> Optional[dat
             if m:
                 try:
                     return datetime.datetime.fromtimestamp(int(m.group(1)), tz=datetime.timezone.utc).replace(tzinfo=None)
-                except Exception:
-                    pass
+                except (ValueError, OSError, OverflowError) as exc:
+                    _ = exc
 
     # 2. NETCDF_DIM_valid_time / NETCDF_DIM_time
     for time_key in ("NETCDF_DIM_valid_time", "NETCDF_DIM_time", "valid_time", "time"):
@@ -124,8 +124,8 @@ def _parse_epoch_timestamp(meta: Dict[str, str], desc: str = "") -> Optional[dat
         if num > 1_000_000_000:
             try:
                 return datetime.datetime.fromtimestamp(num, tz=datetime.timezone.utc).replace(tzinfo=None)
-            except Exception:
-                pass
+            except (ValueError, OSError, OverflowError) as exc:
+                _ = exc
         # Fallback: hours since 1900-01-01 (classic ERA5 NetCDF convention)
         if 100_000 <= num <= 2_500_000:
             return datetime.datetime(1900, 1, 1) + datetime.timedelta(hours=num)

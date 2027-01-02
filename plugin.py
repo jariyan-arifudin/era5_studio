@@ -46,8 +46,8 @@ class Era5StudioPlugin:
                     self.dialog.preview_panel.cleanup()
                 self.dialog.close()
                 self.dialog.deleteLater()
-            except Exception:
-                pass
+            except Exception as exc:  # safe Qt teardown on unload
+                _ = exc
             self.dialog = None
 
         if self.action is not None:

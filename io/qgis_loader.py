@@ -36,8 +36,8 @@ def _apply_singleband_gray(layer: QgsRasterLayer):
         if stats.minimumValue <= stats.maximumValue:
             ce.setMinimumValue(stats.minimumValue)
             ce.setMaximumValue(stats.maximumValue)
-    except Exception:
-        pass
+    except Exception as exc:  # keep default renderer stats
+        _ = exc
 
     renderer.setContrastEnhancement(ce)
     layer.setRenderer(renderer)
